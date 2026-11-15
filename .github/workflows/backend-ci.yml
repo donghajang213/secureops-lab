@@ -35,3 +35,73 @@ jobs:
 
       - name: Run tests
         run: python -m pytest -v
+
+  docker:
+    name: Docker build and smoke test
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Build image
+        run: docker build -t secureops-api:ci ./backend
+
+      - name: Start container
+        run: |
+          docker run -d \
+            --name secureops-api-ci \
+            -p 127.0.0.1:8001:8000 \
+            secureops-api:ci
+
+      - name: Verify health response
+        shell: bash
+        run: |
+          ready=false
+          for attempt in {1..15}; do
+            if curl --silent --show-error --fail \
+              --connect-timeout 1 --max-time 2 \
+              http://127.0.0.1:8001/health \
+              -o /tmp/health.json; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+
+          if [ "$ready" != "true" ]; then
+            echo "Container did not become ready"
+            exit 1
+          fi
+
+          status=$(curl --silent --show-error --fail \
+            --connect-timeout 1 --max-time 2 \
+            -o /tmp/health.json -w '%{http_code}' \
+            http://127.0.0.1:8001/health)
+          test "$status" = "200"
+
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          body = json.loads(Path("/tmp/health.json").read_text())
+          assert body == {"status": "ok"}, f"Unexpected response: {body}"
+          print("Health response verified")
+          PY
+
+      - name: Verify runtime user
+        run: |
+          docker exec secureops-api-ci id
+          test "$(docker exec secureops-api-ci id -u)" = "10001"
+
+      - name: Show container logs
+        if: always()
+        run: docker logs secureops-api-ci
+
+      - name: Remove container
+        if: always()
+        run: docker rm -f secureops-api-ci
