@@ -98,6 +98,19 @@ jobs:
           docker exec secureops-api-ci id
           test "$(docker exec secureops-api-ci id -u)" = "10001"
 
+      - name: Scan image with Trivy
+        run: |
+          docker save -o "$RUNNER_TEMP/secureops-api.tar" secureops-api:ci
+
+          docker run --rm \
+            -v "$RUNNER_TEMP/secureops-api.tar:/scan/image.tar:ro" \
+            aquasec/trivy:0.76.2 image \
+            --input /scan/image.tar \
+            --scanners vuln \
+            --format table \
+            --exit-code 0 \
+            --timeout 5m
+
       - name: Show container logs
         if: always()
         run: docker logs secureops-api-ci
